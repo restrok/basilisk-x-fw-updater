@@ -22,15 +22,27 @@ from .diagnostics import (
 )
 from .hid_transport import DongleUpdater, RazerDongleClient
 from .protocol import (
+    BUTTON_SLOTS,
     DONGLE_BL_PID,
     DONGLE_NORMAL_PID,
     RAZER_VID,
     ProtocolError,
+    cmd_get_button_mapping,
+    cmd_get_dpi_stages,
+    cmd_get_low_battery_threshold,
+    cmd_set_button_mapping,
+    cmd_set_dpi,
+    cmd_set_dpi_stages,
     cmd_set_idle_time,
+    cmd_set_low_battery_threshold,
     cmd_set_polling_rate,
     compare_versions,
+    parse_button_mapping,
+    parse_dpi_stages,
+    parse_low_battery_threshold,
 )
 from .sfx_extract import extract_firmware_from_exe
+from .web import serve_web_ui
 
 
 def default_firmware_dir() -> Path:
@@ -352,25 +364,77 @@ def cmd_debug(
     return 0
 
 
+def _parse_int_auto(val: str) -> int:
+    return int(val, 16) if val.lower().startswith("0x") else int(val)
+
+
 def cmd_config(
     *,
-    polling_rate: int | None,
-    idle_time: int | None,
+    polling_rate: int | None = None,
+    idle_time: int | None = None,
+    dpi: int | None = None,
+    dpi_y: int | None = None,
+    stages: list[int] | None = None,
+    active_stage: int = 1,
+    low_battery: int | None = None,
+    show_buttons: bool = False,
+    bind_args: list[str] | None = None,
 ) -> int:
     with RazerDongleClient() as client:
         client.open(RAZER_VID, DONGLE_NORMAL_PID)
+        if dpi is not None:
+            client.exchange(cmd_set_dpi(dpi, dpi_y, store=True), max_poll_retries=6, poll_delay_s=0.025)
+            print(f"Set DPI -> {dpi} x {dpi_y or dpi}")
+        if stages:
+            pairs = [(v, v) for v in stages]
+            client.exchange(
+                cmd_set_dpi_stages(pairs, active_stage=active_stage, store=True),
+                max_poll_retries=6,
+                poll_delay_s=0.025,
+            )
+            print(f"Set DPI stages -> {stages} (active #{active_stage})")
         if polling_rate is not None:
-            client.exchange(cmd_set_polling_rate(polling_rate), max_poll_retries=5, poll_delay_s=0.02)
+            client.exchange(cmd_set_polling_rate(polling_rate), max_poll_retries=6, poll_delay_s=0.025)
             print(f"Set polling rate -> {polling_rate} Hz")
         if idle_time is not None:
-            client.exchange(cmd_set_idle_time(idle_time), max_poll_retries=5, poll_delay_s=0.02)
+            client.exchange(cmd_set_idle_time(idle_time), max_poll_retries=6, poll_delay_s=0.025)
             print(f"Set idle sleep timeout -> {idle_time} s")
+        if low_battery is not None:
+            client.exchange(cmd_set_low_battery_threshold(low_battery), max_poll_retries=6, poll_delay_s=0.025)
+            print(f"Set low battery threshold -> {low_battery}%")
+        if bind_args is not None:
+            if len(bind_args) < 2:
+                raise ValueError("--bind requires at least SLOT and KIND (e.g. --bind 0x60 0x00)")
+            slot = _parse_int_auto(bind_args[0])
+            kind = _parse_int_auto(bind_args[1])
+            payload = bytes(_parse_int_auto(b) for b in bind_args[2:])
+            client.exchange(cmd_set_button_mapping(slot, kind, payload), max_poll_retries=6, poll_delay_s=0.025)
+            rb = parse_button_mapping(
+                client.exchange(cmd_get_button_mapping(slot), max_poll_retries=6, poll_delay_s=0.025),
+                requested_slot=slot,
+            )
+            print(f"Bound 0x{rb.slot:02x} ({rb.name}) -> {rb.label}")
+
         snap = read_dongle_telemetry(client)
+        stage_active, stage_list = parse_dpi_stages(
+            client.exchange(cmd_get_dpi_stages(), max_poll_retries=6, poll_delay_s=0.025)
+        )
+        low_batt = parse_low_battery_threshold(
+            client.exchange(cmd_get_low_battery_threshold(), max_poll_retries=6, poll_delay_s=0.025)
+        )
         print(
             f"Current config -> Polling: {snap.polling_rate_hz} Hz | "
-            f"DPI: {snap.dpi_x}x{snap.dpi_y} | Idle: {snap.idle_time_s} s | "
-            f"Battery: {snap.battery_pct}%"
+            f"DPI: {snap.dpi_x}x{snap.dpi_y} | Stages (active #{stage_active}): {[x for x, _ in stage_list]} | "
+            f"Idle: {snap.idle_time_s} s | Battery: {snap.battery_pct}% (warn <= {low_batt}%)"
         )
+        if show_buttons:
+            for slot, _ in BUTTON_SLOTS:
+                bm = parse_button_mapping(
+                    client.exchange(cmd_get_button_mapping(slot), max_poll_retries=6, poll_delay_s=0.025),
+                    requested_slot=slot,
+                )
+                raw_hex = " ".join(f"{b:02x}" for b in bm.payload)
+                print(f"  0x{bm.slot:02x}  {bm.name:24s} -> {bm.label} [kind=0x{bm.kind:02x} {raw_hex}]")
     return 0
 
 
@@ -451,7 +515,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_cfg = sub.add_parser(
         "config",
-        help="Inspect or configure 2.4 GHz mouse parameters (polling rate, idle sleep timeout).",
+        help="Inspect or configure 2.4 GHz mouse parameters (DPI, stages, buttons, polling, sleep).",
+    )
+    p_cfg.add_argument(
+        "--dpi",
+        type=int,
+        help="Set mouse DPI (100-16000).",
+    )
+    p_cfg.add_argument(
+        "--dpi-y",
+        type=int,
+        default=None,
+        help="Optional independent Y-axis DPI when using --dpi.",
+    )
+    p_cfg.add_argument(
+        "--stages",
+        type=int,
+        nargs="+",
+        help="Set up to 5 onboard DPI stages (e.g. --stages 800 1600 2400).",
+    )
+    p_cfg.add_argument(
+        "--active-stage",
+        type=int,
+        default=1,
+        help="Active 1-based stage index when using --stages (default: 1).",
     )
     p_cfg.add_argument(
         "--polling-rate",
@@ -464,6 +551,29 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="Set idle sleep timeout in seconds (60-900).",
     )
+    p_cfg.add_argument(
+        "--low-battery",
+        type=int,
+        help="Set low-battery warning threshold percentage (5-25).",
+    )
+    p_cfg.add_argument(
+        "--buttons",
+        action="store_true",
+        help="Print current onboard button mappings.",
+    )
+    p_cfg.add_argument(
+        "--bind",
+        nargs="+",
+        metavar="ARG",
+        help="Remap an onboard button slot: SLOT KIND [BYTES...] (e.g. --bind 0x60 0x00).",
+    )
+
+    p_web = sub.add_parser(
+        "web",
+        help="Launch the lightweight local Web UI to configure DPI, stages, buttons, and power.",
+    )
+    p_web.add_argument("--port", type=int, default=8765, help="Localhost port (default: 8765).")
+    p_web.add_argument("--no-open", action="store_true", help="Do not automatically open the browser.")
 
     p_ext = sub.add_parser("extract-exe", help="Extract firmware payloads from Razer Windows .exe updater.")
     p_ext.add_argument("exe_path", type=Path, help="Path to Basilisk X HyperSpeed_FirmwareUpdater_*.exe")
@@ -509,7 +619,16 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_config(
                 polling_rate=args.polling_rate,
                 idle_time=args.idle_time,
+                dpi=args.dpi,
+                dpi_y=args.dpi_y,
+                stages=args.stages,
+                active_stage=args.active_stage,
+                low_battery=args.low_battery,
+                show_buttons=args.buttons,
+                bind_args=args.bind,
             )
+        if args.command == "web":
+            return serve_web_ui(port=args.port, open_browser=not args.no_open)
         if args.command == "extract-exe":
             return cmd_extract_exe(args.exe_path, args.out_dir or args.firmware_dir)
         parser.error(f"Unknown command: {args.command}")

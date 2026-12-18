@@ -261,12 +261,120 @@ def parse_wireless_mouse_fw_version(resp90: bytes) -> str:
 
 # Diagnostic & configuration HID commands (2.4 GHz Dongle / Mouse over RF)
 
+VARSTORE = 0x01
+NOSTORE = 0x00
+
 POLLING_RATE_CODE_TO_HZ = {
     0x01: 1000,
     0x02: 500,
     0x08: 125,
 }
 POLLING_RATE_HZ_TO_CODE = {hz: code for code, hz in POLLING_RATE_CODE_TO_HZ.items()}
+
+BUTTON_SLOTS: list[tuple[int, str]] = [
+    (0x01, "Left Click"),
+    (0x02, "Right Click"),
+    (0x03, "Middle Click"),
+    (0x04, "Side Button 4 (Back)"),
+    (0x05, "Side Button 5 (Forward)"),
+    (0x09, "Scroll Up"),
+    (0x0A, "Scroll Down"),
+    (0x60, "DPI Button (Top)"),
+]
+BUTTON_SLOT_NAMES: dict[int, str] = dict(BUTTON_SLOTS)
+
+MOUSE_ACTION_NAMES: dict[int, str] = {
+    0x01: "Left Click",
+    0x02: "Right Click",
+    0x03: "Middle Click",
+    0x04: "Mouse Button 4 (Back)",
+    0x05: "Mouse Button 5 (Forward)",
+    0x09: "Scroll Up",
+    0x0A: "Scroll Down",
+}
+
+DPI_ACTION_NAMES: dict[int, str] = {
+    0x01: "DPI Stage +",
+    0x02: "DPI Stage -",
+    0x05: "DPI Clutch",
+    0x06: "DPI Cycle",
+}
+
+HID_KEY_NAMES: dict[int, str] = {
+    **{0x04 + i: chr(ord("A") + i) for i in range(26)},
+    0x1E: "1",
+    0x1F: "2",
+    0x20: "3",
+    0x21: "4",
+    0x22: "5",
+    0x23: "6",
+    0x24: "7",
+    0x25: "8",
+    0x26: "9",
+    0x27: "0",
+    0x28: "Enter",
+    0x29: "Esc",
+    0x2A: "Backspace",
+    0x2B: "Tab",
+    0x2C: "Space",
+    0x3A: "F1",
+    0x3B: "F2",
+    0x3C: "F3",
+    0x3D: "F4",
+    0x3E: "F5",
+    0x3F: "F6",
+    0x40: "F7",
+    0x41: "F8",
+    0x42: "F9",
+    0x43: "F10",
+    0x44: "F11",
+    0x45: "F12",
+    0x4F: "Right",
+    0x50: "Left",
+    0x51: "Down",
+    0x52: "Up",
+}
+
+MODIFIER_BITS: list[tuple[int, str]] = [
+    (0x01, "Ctrl"),
+    (0x02, "Shift"),
+    (0x04, "Alt/Opt"),
+    (0x08, "Cmd/Win"),
+    (0x10, "RCtrl"),
+    (0x20, "RShift"),
+    (0x40, "RAlt"),
+    (0x80, "RCmd"),
+]
+
+
+@dataclass(frozen=True)
+class ButtonMapping:
+    slot: int
+    name: str
+    hypershift: int
+    kind: int
+    payload: tuple[int, ...]
+    label: str
+
+
+def describe_button_binding(kind: int, payload: bytes | tuple[int, ...]) -> str:
+    """Return a human-readable label for a Razer button function block."""
+    if kind == 0x00:
+        return "Disabled"
+    if kind == 0x01 and len(payload) >= 1:
+        code = payload[0]
+        return MOUSE_ACTION_NAMES.get(code, f"Mouse 0x{code:02x}")
+    if kind == 0x02 and len(payload) >= 2:
+        mod, key = payload[0], payload[1]
+        parts = [name for bit, name in MODIFIER_BITS if mod & bit]
+        key_name = HID_KEY_NAMES.get(key, f"HID 0x{key:02x}")
+        if key:
+            parts.append(key_name)
+        return " + ".join(parts) if parts else "Empty Key"
+    if kind == 0x06 and len(payload) >= 1:
+        code = payload[0]
+        return DPI_ACTION_NAMES.get(code, f"DPI Fn 0x{code:02x}")
+    return f"Custom kind=0x{kind:02x} ({bytes(payload).hex()})"
 
 
 def cmd_get_serial() -> bytes:
@@ -323,8 +431,8 @@ def parse_idle_time(resp90: bytes) -> int:
     return struct.unpack_from(">H", resp90, RAZER_ARGS_OFFSET)[0]
 
 
-def cmd_get_dpi() -> bytes:
-    return build_razer_report(0x04, 0x85, 0x07)
+def cmd_get_dpi(*, store: bool = True) -> bytes:
+    return build_razer_report(0x04, 0x85, 0x07, bytes([VARSTORE if store else NOSTORE]))
 
 
 def parse_dpi(resp90: bytes) -> tuple[int, int]:
@@ -332,6 +440,114 @@ def parse_dpi(resp90: bytes) -> tuple[int, int]:
     dpi_x = (args[1] << 8) | args[2]
     dpi_y = (args[3] << 8) | args[4]
     return dpi_x, dpi_y
+
+
+def cmd_set_dpi(dpi_x: int, dpi_y: int | None = None, *, store: bool = True) -> bytes:
+    if dpi_y is None:
+        dpi_y = dpi_x
+    if not (100 <= dpi_x <= 16000 and 100 <= dpi_y <= 16000):
+        raise ValueError("DPI must be between 100 and 16000")
+    args = struct.pack(">BHH", VARSTORE if store else NOSTORE, dpi_x, dpi_y)
+    return build_razer_report(0x04, 0x05, 0x07, args)
+
+
+def cmd_get_dpi_stages(*, store: bool = True) -> bytes:
+    return build_razer_report(0x04, 0x86, 0x26, bytes([VARSTORE if store else NOSTORE]))
+
+
+def parse_dpi_stages(resp90: bytes) -> tuple[int, list[tuple[int, int]]]:
+    """Return ``(active_stage_1based, [(dpi_x, dpi_y), ...])`` from (0x04, 0x86)."""
+    args = resp90[RAZER_ARGS_OFFSET:]
+    active_stage = int(args[1])
+    count = max(1, min(5, int(args[2])))
+    stages: list[tuple[int, int]] = []
+    for i in range(count):
+        off = 3 + i * 7
+        dx, dy = struct.unpack_from(">HH", args, off + 1)
+        stages.append((dx, dy))
+    return active_stage, stages
+
+
+def cmd_set_dpi_stages(
+    stages: Iterable[tuple[int, int]],
+    *,
+    active_stage: int = 1,
+    store: bool = True,
+) -> bytes:
+    stage_list = list(stages)
+    if not (1 <= len(stage_list) <= 5):
+        raise ValueError("Stages count must be between 1 and 5")
+    if not (1 <= active_stage <= len(stage_list)):
+        raise ValueError("active_stage must be within 1..len(stages)")
+    payload = bytearray(0x26)
+    payload[0] = VARSTORE if store else NOSTORE
+    payload[1] = active_stage & 0xFF
+    payload[2] = len(stage_list) & 0xFF
+    for i, (dx, dy) in enumerate(stage_list):
+        if not (100 <= dx <= 16000 and 100 <= dy <= 16000):
+            raise ValueError("Each stage DPI must be between 100 and 16000")
+        off = 3 + i * 7
+        payload[off] = i + 1
+        struct.pack_into(">HH", payload, off + 1, dx, dy)
+    return build_razer_report(0x04, 0x06, 0x26, bytes(payload))
+
+
+def cmd_get_low_battery_threshold() -> bytes:
+    return build_razer_report(0x07, 0x81, 0x01)
+
+
+def parse_low_battery_threshold(resp90: bytes) -> int:
+    """Return low battery warning threshold percentage (approx. 5-25%)."""
+    return round((resp90[RAZER_ARGS_OFFSET] * 100.0) / 255.0)
+
+
+def cmd_set_low_battery_threshold(percent: int) -> bytes:
+    if not (5 <= percent <= 25):
+        raise ValueError("Low battery threshold must be between 5% and 25%")
+    raw = round(percent * 255 / 100)
+    return build_razer_report(0x07, 0x01, 0x01, bytes([raw]))
+
+
+def cmd_get_button_mapping(slot: int, *, hypershift: int = 0, profile: int = 1) -> bytes:
+    return build_razer_report(
+        0x02, 0x8C, 0x0A, bytes([profile & 0xFF, slot & 0xFF, hypershift & 0xFF])
+    )
+
+
+def parse_button_mapping(resp90: bytes, *, requested_slot: int | None = None, hypershift: int = 0) -> ButtonMapping:
+    args = resp90[RAZER_ARGS_OFFSET:]
+    slot = int(args[1]) if requested_slot is None else requested_slot
+    kind = int(args[3])
+    data_len = min(5, int(args[4]))
+    payload = tuple(args[5 : 5 + data_len])
+    return ButtonMapping(
+        slot=slot,
+        name=BUTTON_SLOT_NAMES.get(slot, f"Slot 0x{slot:02x}"),
+        hypershift=hypershift,
+        kind=kind,
+        payload=payload,
+        label=describe_button_binding(kind, payload),
+    )
+
+
+def cmd_set_button_mapping(
+    slot: int,
+    kind: int,
+    payload: bytes = b"",
+    *,
+    hypershift: int = 0,
+    profile: int = 1,
+) -> bytes:
+    if len(payload) > 5:
+        raise ValueError("Button payload max length is 5 bytes")
+    args = bytearray(0x0A)
+    args[0] = profile & 0xFF
+    args[1] = slot & 0xFF
+    args[2] = hypershift & 0xFF
+    args[3] = kind & 0xFF
+    args[4] = len(payload) & 0xFF
+    args[5 : 5 + len(payload)] = payload
+    return build_razer_report(0x02, 0x0C, 0x0A, bytes(args))
 
 
 def cmd_enter_device_mode(mode: int = 0x01) -> bytes:

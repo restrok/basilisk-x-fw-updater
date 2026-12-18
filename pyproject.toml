@@ -51,6 +51,9 @@ basiliskx-fwu = "basiliskx_fwu.cli:main"
 [tool.setuptools.packages.find]
 include = ["basiliskx_fwu*"]
 
+[tool.setuptools.package-data]
+basiliskx_fwu = ["web_ui.html"]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 120
