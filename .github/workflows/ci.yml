@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify CLI entrypoint help
+        run: python -m basiliskx_fwu --help
+
+  security:
+    name: Security & Hygiene Checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Block proprietary firmware binaries
+        shell: bash
+        run: |
+          FOUND=$(find . -not -path './.git/*' \( -name '*.exe' -o -name '*.dll' -o -name '*.hex' -o -name '*.bin' -o -name '*.dat' \))
+          if [ -n "$FOUND" ]; then
+            echo "ERROR: Proprietary binary/firmware files must not be committed:"
+            echo "$FOUND"
+            exit 1
+          fi
+
+      - name: Install lint and security scanners
+        run: pip install --no-cache-dir ruff bandit
+
+      - name: Run Ruff lint checks
+        run: ruff check basiliskx_fwu tests
+
+      - name: Run Bandit static security analysis
+        run: bandit -r basiliskx_fwu -ll

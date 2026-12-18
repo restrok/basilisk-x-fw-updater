@@ -1,0 +1,36 @@
+# Python environments & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Proprietary Razer updater & extracted firmware payloads (NEVER commit)
+firmware/*.hex
+firmware/*.bin
+firmware/*.dat
+firmware/manifest.json
+*.exe
+*.dll
+
+# Local telemetry logs & secrets
+telemetry*.json
+*.log
+.env
+.env.*
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
