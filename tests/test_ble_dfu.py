@@ -3,8 +3,8 @@
 import asyncio
 import struct
 import unittest
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, List
 
 from basiliskx_fwu.ble_transport import BleDiscoveredDevice, MouseBleUpdater
 from basiliskx_fwu.protocol import (
@@ -114,7 +114,7 @@ class MockBleScanner:
     def __init__(self, state: MockBlePeripheralState) -> None:
         self.state = state
 
-    async def discover(self, timeout: float = 5.0) -> List[BleDiscoveredDevice]:
+    async def discover(self, timeout: float = 5.0) -> list[BleDiscoveredDevice]:
         if self.state.in_dfu:
             return [
                 BleDiscoveredDevice(
@@ -152,7 +152,7 @@ class BleDfuTests(unittest.TestCase):
 
         state = MockBlePeripheralState()
         updater = MouseBleUpdater(scanner=MockBleScanner(state), sleep_fn=_no_sleep)
-        stages: List[str] = []
+        stages: list[str] = []
 
         ran = asyncio.run(
             updater.update_mouse(

@@ -9,7 +9,7 @@ import unittest
 import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 from basiliskx_fwu.cli import main as cli_main
 from basiliskx_fwu.sfx_extract import DOTNET_RESOURCE_MAGIC, extract_firmware_from_exe
@@ -31,7 +31,7 @@ def _encode_7bit_int(val: int) -> bytes:
             return bytes(out)
 
 
-def _build_synthetic_dotnet_resources(entries: Dict[str, Any]) -> bytes:
+def _build_synthetic_dotnet_resources(entries: dict[str, Any]) -> bytes:
     """Serialize a minimal valid .NET ``.resources`` stream for unit tests."""
     header = struct.pack("<III", DOTNET_RESOURCE_MAGIC, 1, 0)
     names_blob = bytearray()

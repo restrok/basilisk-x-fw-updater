@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import struct
 import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # USB HID Identifiers (2.4 GHz HyperSpeed Dongle)
@@ -122,7 +122,7 @@ def razer_report_crc(report90: bytes | bytearray) -> int:
     return crc & 0xFF
 
 
-def crc16_razer(data: bytes, initial: int = 0xFFFF) -> Tuple[int, bytes]:
+def crc16_razer(data: bytes, initial: int = 0xFFFF) -> tuple[int, bytes]:
     """Stateful-equivalent CCITT CRC-16 matching ``AtherisCustomerFWU.Common.CRC16``.
 
     Returns ``(crc_int, big_endian_2_bytes)``.
@@ -142,7 +142,7 @@ def crc32_ieee(data: bytes) -> int:
     return zlib.crc32(data) & 0xFFFFFFFF
 
 
-def parse_version_tuple(version_str: str) -> Tuple[int, int, int]:
+def parse_version_tuple(version_str: str) -> tuple[int, int, int]:
     """Parse ``major.minor.rev`` string into an integer tuple."""
     parts = [int(p) for p in version_str.strip().split(".")]
     while len(parts) < 3:
@@ -288,7 +288,7 @@ def cmd_set_polling_rate(hz: int) -> bytes:
     return build_razer_report(0x00, 0x05, 0x01, bytes([POLLING_RATE_HZ_TO_CODE[hz]]))
 
 
-def parse_polling_rate(resp90: bytes) -> Tuple[int, int]:
+def parse_polling_rate(resp90: bytes) -> tuple[int, int]:
     """Return ``(hz, raw_code)`` from (0x00, 0x85) response."""
     code = resp90[RAZER_ARGS_OFFSET]
     return POLLING_RATE_CODE_TO_HZ.get(code, 0), code
@@ -302,7 +302,7 @@ def cmd_get_battery() -> bytes:
     return build_razer_report(0x07, 0x80, 0x02)
 
 
-def parse_battery(resp90: bytes) -> Tuple[float, int]:
+def parse_battery(resp90: bytes) -> tuple[float, int]:
     """Return ``(percentage_0_to_100, raw_byte_0_to_255)``."""
     raw_val = resp90[RAZER_ARGS_OFFSET + 1]
     pct = round((raw_val * 100.0) / 255.0, 1)
@@ -327,7 +327,7 @@ def cmd_get_dpi() -> bytes:
     return build_razer_report(0x04, 0x85, 0x07)
 
 
-def parse_dpi(resp90: bytes) -> Tuple[int, int]:
+def parse_dpi(resp90: bytes) -> tuple[int, int]:
     args = resp90[RAZER_ARGS_OFFSET:]
     dpi_x = (args[1] << 8) | args[2]
     dpi_y = (args[3] << 8) | args[4]
@@ -408,7 +408,7 @@ def parse_nordic_region_info(resp90: bytes) -> NordicRegionInfo:
     )
 
 
-def cmd_program_nordic_hex_line(region_id: int, hex_line: str) -> Tuple[bytes, bytes]:
+def cmd_program_nordic_hex_line(region_id: int, hex_line: str) -> tuple[bytes, bytes]:
     """Build the Nordic Flash line write report and the 92-byte CRC16 input buffer."""
     clean_line = hex_line.strip("\r\n")
     ascii_bytes = clean_line.encode("ascii")
@@ -460,7 +460,7 @@ def parse_intel_hex(lines: Iterable[str]) -> ParsedHexImage:
     512-byte staging pages without trailing padding beyond the final written byte.
     """
     ext_base = 0
-    start_addr: Optional[int] = None
+    start_addr: int | None = None
     end_addr = 0
     memory: bytearray = bytearray()
 
@@ -528,7 +528,7 @@ def parse_intel_hex(lines: Iterable[str]) -> ParsedHexImage:
 # ---------------------------------------------------------------------------
 
 
-def parse_razer_ble_fw_version(notification: bytes) -> Optional[str]:
+def parse_razer_ble_fw_version(notification: bytes) -> str | None:
     """Parse notification from ``52401525-...`` after ``RAZER_BLE_CMD_GET_FW_VER``."""
     if len(notification) >= 8 and notification[0] >= 1 and notification[7] == 0x02:
         return f"{notification[0]}.{notification[1]:02d}.{notification[2]:02d}"
@@ -559,10 +559,10 @@ def dfu_cmd_set_prn(prn: int) -> bytes:
 class DfuResponse:
     request_opcode: int
     result_code: int
-    max_size: Optional[int] = None
-    offset: Optional[int] = None
-    crc32: Optional[int] = None
-    ext_error: Optional[int] = None
+    max_size: int | None = None
+    offset: int | None = None
+    crc32: int | None = None
+    ext_error: int | None = None
 
 
 def parse_dfu_response(payload: bytes) -> DfuResponse:
@@ -582,7 +582,7 @@ def parse_dfu_response(payload: bytes) -> DfuResponse:
     return DfuResponse(request_opcode=req_op, result_code=res_code)
 
 
-def chunk_bytes(data: bytes, chunk_size: int) -> List[bytes]:
+def chunk_bytes(data: bytes, chunk_size: int) -> list[bytes]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     return [data[i : i + chunk_size] for i in range(0, len(data), chunk_size)]

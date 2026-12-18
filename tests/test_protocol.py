@@ -8,10 +8,10 @@ from basiliskx_fwu.ble_transport import increment_ble_mac
 from basiliskx_fwu.diagnostics import HeartbeatSample, classify_microcut
 from basiliskx_fwu.protocol import (
     DONGLE_BL_BCD_PID,
-    ProtocolError,
     STATUS_BUSY,
     STATUS_FAIL,
     STATUS_SUCCESS,
+    ProtocolError,
     build_razer_report,
     cmd_get_nxp_fw_version,
     cmd_nxp_dfu_program,

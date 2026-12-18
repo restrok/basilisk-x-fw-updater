@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import platform
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol
+from typing import Any, Protocol
 
 from .protocol import (
     DFU_BLE_PACKET_MTU,
@@ -48,7 +49,7 @@ class BleDiscoveredDevice:
     service_uuids: tuple[str, ...] = ()
     connected: bool = False
     paired: bool = False
-    rssi: Optional[int] = None
+    rssi: int | None = None
 
 
 class AsyncBleConnection(Protocol):
@@ -64,11 +65,11 @@ class AsyncBleConnection(Protocol):
 
 
 class AsyncBleScanner(Protocol):
-    async def discover(self, timeout: float = 5.0) -> List[BleDiscoveredDevice]: ...
+    async def discover(self, timeout: float = 5.0) -> list[BleDiscoveredDevice]: ...
     def create_connection(self, address: str) -> AsyncBleConnection: ...
 
 
-async def _discover_windows_paired_ble() -> List[BleDiscoveredDevice]:
+async def _discover_windows_paired_ble() -> list[BleDiscoveredDevice]:
     """Query already-paired Windows Bluetooth LE devices via WinRT.
 
     Paired & connected BLE mice (like Basilisk X HyperSpeed) stop advertising,
@@ -82,7 +83,7 @@ async def _discover_windows_paired_ble() -> List[BleDiscoveredDevice]:
     except Exception:
         return []
 
-    out: List[BleDiscoveredDevice] = []
+    out: list[BleDiscoveredDevice] = []
     try:
         aqs = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
         infos = await DeviceInformation.find_all_async_aqs_filter(aqs)
@@ -129,11 +130,11 @@ class BleakScannerAdapter:
                 "Missing 'bleak' Python package. Install dependencies with: pip install bleak"
             ) from exc
         self._bleak = bleak
-        self._ble_devices: Dict[str, Any] = {}
+        self._ble_devices: dict[str, Any] = {}
 
-    async def discover(self, timeout: float = 5.0) -> List[BleDiscoveredDevice]:
+    async def discover(self, timeout: float = 5.0) -> list[BleDiscoveredDevice]:
         found = await self._bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
-        devices: List[BleDiscoveredDevice] = []
+        devices: list[BleDiscoveredDevice] = []
         seen: set[str] = set()
         for dev, adv in found.values():
             uuids = tuple(u.lower() for u in (adv.service_uuids or []))
@@ -158,7 +159,7 @@ class BleakScannerAdapter:
         if platform.system() == "Windows" and _winrt_ble_available():
             return _WinRtDirectBleConnection(address)
         target = self._ble_devices.get(address.upper(), address)
-        kwargs: Dict[str, Any] = {"timeout": 15.0}
+        kwargs: dict[str, Any] = {"timeout": 15.0}
         return _BleakClientWrapper(self._bleak.BleakClient(target, **kwargs))
 
 
@@ -183,10 +184,10 @@ class _WinRtDirectBleConnection:
     def __init__(self, address: str) -> None:
         self._address = address
         self._dev: Any = None
-        self._services: List[Any] = []
-        self._chars: Dict[str, Any] = {}
-        self._tokens: Dict[str, Any] = {}
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._services: list[Any] = []
+        self._chars: dict[str, Any] = {}
+        self._tokens: dict[str, Any] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     async def connect(self) -> None:
         from winrt.windows.devices.bluetooth import (  # type: ignore
@@ -352,7 +353,7 @@ class _BleakClientWrapper:
         await self._client.write_gatt_char(char_uuid, data, response=response)  # type: ignore[attr-defined]
 
 
-def increment_ble_mac(address: str) -> Optional[str]:
+def increment_ble_mac(address: str) -> str | None:
     """Nordic DFU bootloader advertises with MAC + 1 on Linux/Windows."""
     clean = address.strip().replace("-", ":")
     parts = clean.split(":")
@@ -371,7 +372,7 @@ class MouseBleUpdater:
 
     def __init__(
         self,
-        scanner: Optional[AsyncBleScanner] = None,
+        scanner: AsyncBleScanner | None = None,
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._scanner = scanner
@@ -385,11 +386,11 @@ class MouseBleUpdater:
 
     def _match_mouse_device(
         self,
-        devices: List[BleDiscoveredDevice],
-        address: Optional[str] = None,
+        devices: list[BleDiscoveredDevice],
+        address: str | None = None,
         *,
         require_active: bool = False,
-    ) -> Optional[BleDiscoveredDevice]:
+    ) -> BleDiscoveredDevice | None:
         if address:
             target = address.lower()
             for dev in devices:
@@ -412,10 +413,10 @@ class MouseBleUpdater:
 
     def _match_dfu_device(
         self,
-        devices: List[BleDiscoveredDevice],
+        devices: list[BleDiscoveredDevice],
         dfu_name: str = DFU_DEFAULT_ADV_NAME,
-        hint_address: Optional[str] = None,
-    ) -> Optional[BleDiscoveredDevice]:
+        hint_address: str | None = None,
+    ) -> BleDiscoveredDevice | None:
         mac_plus1 = increment_ble_mac(hint_address) if hint_address else None
         # Prefer actively advertising DFU targets first
         for dev in devices:
@@ -433,7 +434,7 @@ class MouseBleUpdater:
         return None
 
     async def find_mouse_device(
-        self, address: Optional[str] = None, timeout: float = 6.0
+        self, address: str | None = None, timeout: float = 6.0
     ) -> BleDiscoveredDevice:
         devices = await self.scanner.discover(timeout=timeout)
         dev = self._match_mouse_device(devices, address=address, require_active=False)
@@ -449,7 +450,7 @@ class MouseBleUpdater:
     async def find_dfu_device(
         self,
         dfu_name: str = DFU_DEFAULT_ADV_NAME,
-        hint_address: Optional[str] = None,
+        hint_address: str | None = None,
         timeout: float = 15.0,
     ) -> BleDiscoveredDevice:
         loop = asyncio.get_running_loop()
@@ -515,20 +516,20 @@ class MouseBleUpdater:
         fw_bin: bytes,
         target_version: str,
         *,
-        address: Optional[str] = None,
+        address: str | None = None,
         dfu_name: str = DFU_DEFAULT_ADV_NAME,
         force: bool = False,
         dry_run: bool = False,
         packet_delay_s: float = 0.004,
-        progress_cb: Optional[BleProgressCallback] = None,
-        log_cb: Optional[BleLogCallback] = None,
+        progress_cb: BleProgressCallback | None = None,
+        log_cb: BleLogCallback | None = None,
     ) -> bool:
         """Perform full Razer BLE version check + Nordic Secure DFU update."""
         def _log(msg: str) -> None:
             if log_cb:
                 log_cb(msg)
 
-        dfu_dev: Optional[BleDiscoveredDevice] = None
+        dfu_dev: BleDiscoveredDevice | None = None
         mouse_addr = address
 
         # Initial scan: detect if mouse is ALREADY advertising in DFU mode first
@@ -606,8 +607,8 @@ class MouseBleUpdater:
         *,
         packet_delay_s: float = 0.004,
         max_obj_retries: int = 3,
-        progress_cb: Optional[BleProgressCallback] = None,
-        log_cb: Optional[BleLogCallback] = None,
+        progress_cb: BleProgressCallback | None = None,
+        log_cb: BleLogCallback | None = None,
     ) -> None:
         def _log(msg: str) -> None:
             if log_cb:

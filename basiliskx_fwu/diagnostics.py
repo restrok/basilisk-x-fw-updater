@@ -10,9 +10,10 @@ import platform
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
 
 from .hid_transport import RazerDongleClient
 from .protocol import (
@@ -44,18 +45,18 @@ class DongleTelemetrySnapshot:
     timestamp: float
     nxp_version: str
     nordic_version: str
-    wireless_mouse_version: Optional[str]
-    serial: Optional[str]
+    wireless_mouse_version: str | None
+    serial: str | None
     polling_rate_hz: int
     polling_rate_raw: int
-    battery_pct: Optional[float]
-    battery_raw: Optional[int]
-    idle_time_s: Optional[int]
-    dpi_x: Optional[int]
-    dpi_y: Optional[int]
-    device_mode: Optional[Tuple[int, int]]
+    battery_pct: float | None
+    battery_raw: int | None
+    idle_time_s: int | None
+    dpi_x: int | None
+    dpi_y: int | None
+    device_mode: tuple[int, int] | None
     usb_rtt_ms: float
-    rf_rtt_ms: Optional[float]
+    rf_rtt_ms: float | None
 
 
 @dataclass
@@ -69,13 +70,13 @@ class HostAuditFinding:
 @dataclass
 class HostEnvironmentAudit:
     platform: str
-    dongle_parent_id: Optional[str] = None
-    dongle_location: Optional[str] = None
-    usb_selective_suspend_ac: Optional[bool] = None
-    usb_selective_suspend_dc: Optional[bool] = None
-    power_off_enabled_devices: List[str] = field(default_factory=list)
-    notable_processes: List[str] = field(default_factory=list)
-    findings: List[HostAuditFinding] = field(default_factory=list)
+    dongle_parent_id: str | None = None
+    dongle_location: str | None = None
+    usb_selective_suspend_ac: bool | None = None
+    usb_selective_suspend_dc: bool | None = None
+    power_off_enabled_devices: list[str] = field(default_factory=list)
+    notable_processes: list[str] = field(default_factory=list)
+    findings: list[HostAuditFinding] = field(default_factory=list)
 
 
 @dataclass
@@ -85,8 +86,8 @@ class HeartbeatSample:
     usb_rtt_ms: float
     rf_ok: bool
     rf_rtt_ms: float
-    battery_pct: Optional[float]
-    error: Optional[str] = None
+    battery_pct: float | None
+    error: str | None = None
 
 
 @dataclass
@@ -96,9 +97,9 @@ class MicroCutEvent:
     gap_ms: float
     expected_ms: float
     classification: str
-    usb_rtt_ms: Optional[float]
-    rf_rtt_ms: Optional[float]
-    battery_pct: Optional[float]
+    usb_rtt_ms: float | None
+    rf_rtt_ms: float | None
+    battery_pct: float | None
     detail: str
 
 
@@ -121,7 +122,7 @@ class MonitorSummary:
     usb_rtt_max_ms: float
     rf_errors: int
     rf_rtt_avg_ms: float
-    microcuts: List[MicroCutEvent] = field(default_factory=list)
+    microcuts: list[MicroCutEvent] = field(default_factory=list)
 
 
 def read_dongle_telemetry(client: RazerDongleClient) -> DongleTelemetrySnapshot:
@@ -133,7 +134,7 @@ def read_dongle_telemetry(client: RazerDongleClient) -> DongleTelemetrySnapshot:
     nxp_ver = parse_nxp_fw_version(resp_93)
     nordic_ver = parse_nordic_fw_version(resp_93)
 
-    wireless_ver: Optional[str] = None
+    wireless_ver: str | None = None
     try:
         resp_87 = client.exchange(cmd_get_legacy_fw_version(), max_poll_retries=5, poll_delay_s=0.01)
         w = parse_wireless_mouse_fw_version(resp_87)
@@ -146,7 +147,7 @@ def read_dongle_telemetry(client: RazerDongleClient) -> DongleTelemetrySnapshot:
     except ProtocolError:
         pass
 
-    serial: Optional[str] = None
+    serial: str | None = None
     try:
         serial = parse_serial(client.exchange(cmd_get_serial(), max_poll_retries=5, poll_delay_s=0.01))
     except ProtocolError:
@@ -160,9 +161,9 @@ def read_dongle_telemetry(client: RazerDongleClient) -> DongleTelemetrySnapshot:
     except ProtocolError:
         pass
 
-    battery_pct: Optional[float] = None
-    battery_raw: Optional[int] = None
-    rf_rtt_ms: Optional[float] = None
+    battery_pct: float | None = None
+    battery_raw: int | None = None
+    rf_rtt_ms: float | None = None
     try:
         t1 = time.perf_counter()
         resp_batt = client.exchange(cmd_get_battery(), max_poll_retries=5, poll_delay_s=0.01)
@@ -171,7 +172,7 @@ def read_dongle_telemetry(client: RazerDongleClient) -> DongleTelemetrySnapshot:
     except ProtocolError:
         pass
 
-    idle_time_s: Optional[int] = None
+    idle_time_s: int | None = None
     try:
         idle_time_s = parse_idle_time(
             client.exchange(cmd_get_idle_time(), max_poll_retries=5, poll_delay_s=0.01)
@@ -179,14 +180,14 @@ def read_dongle_telemetry(client: RazerDongleClient) -> DongleTelemetrySnapshot:
     except ProtocolError:
         pass
 
-    dpi_x: Optional[int] = None
-    dpi_y: Optional[int] = None
+    dpi_x: int | None = None
+    dpi_y: int | None = None
     try:
         dpi_x, dpi_y = parse_dpi(client.exchange(cmd_get_dpi(), max_poll_retries=5, poll_delay_s=0.01))
     except ProtocolError:
         pass
 
-    dev_mode: Optional[Tuple[int, int]] = None
+    dev_mode: tuple[int, int] | None = None
     try:
         r_mode = client.exchange(cmd_get_device_mode(), max_poll_retries=5, poll_delay_s=0.01)
         dev_mode = (r_mode[8], r_mode[9])
@@ -227,7 +228,7 @@ def _run_ps(script: str, timeout: float = 8.0) -> str:
 
 
 def audit_host_environment(
-    snapshot: Optional[DongleTelemetrySnapshot] = None,
+    snapshot: DongleTelemetrySnapshot | None = None,
     target_version: str = "1.02.00",
 ) -> HostEnvironmentAudit:
     """Inspect OS USB topology, power settings, and telemetry for 2.4 GHz stutter causes."""
@@ -363,7 +364,7 @@ $out | ConvertTo-Json -Compress
     return audit
 
 
-def _percentile(sorted_vals: List[float], p: float) -> float:
+def _percentile(sorted_vals: list[float], p: float) -> float:
     if not sorted_vals:
         return 0.0
     k = (len(sorted_vals) - 1) * (p / 100.0)
@@ -376,9 +377,9 @@ def _percentile(sorted_vals: List[float], p: float) -> float:
 
 def classify_microcut(
     event_ts: float,
-    heartbeats: List[HeartbeatSample],
+    heartbeats: list[HeartbeatSample],
     window_s: float = 0.85,
-) -> Tuple[str, Optional[float], Optional[float], Optional[float], str]:
+) -> tuple[str, float | None, float | None, float | None, str]:
     """Correlate a Raw Input packet gap against concurrent USB/RF dongle heartbeats."""
     nearby = [hb for hb in heartbeats if abs(hb.ts - event_ts) <= window_s]
     if not nearby:
@@ -519,13 +520,13 @@ if platform.system() == "Windows":
 def run_live_microcut_monitor(
     *,
     duration_s: float = 20.0,
-    dropout_threshold_ms: Optional[float] = None,
+    dropout_threshold_ms: float | None = None,
     max_gap_ms: float = 1500.0,
     heartbeat_interval_s: float = 0.5,
-    on_event: Optional[Callable[[MicroCutEvent], None]] = None,
-    on_status: Optional[Callable[[str], None]] = None,
-    json_log_path: Optional[Path] = None,
-) -> Tuple[DongleTelemetrySnapshot, HostEnvironmentAudit, MonitorSummary]:
+    on_event: Callable[[MicroCutEvent], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
+    json_log_path: Path | None = None,
+) -> tuple[DongleTelemetrySnapshot, HostEnvironmentAudit, MonitorSummary]:
     """Run live 2.4 GHz Raw Input packet timing + USB/RF dongle heartbeat correlation."""
     if platform.system() != "Windows":
         raise RuntimeError(
@@ -549,7 +550,7 @@ def run_live_microcut_monitor(
 
         stop_event = threading.Event()
         hb_lock = threading.Lock()
-        heartbeats: List[HeartbeatSample] = []
+        heartbeats: list[HeartbeatSample] = []
 
         def heartbeat_worker() -> None:
             poll_idx = 0
@@ -559,8 +560,8 @@ def run_live_microcut_monitor(
                 rf_ok = True
                 usb_rtt = 0.0
                 rf_rtt = 0.0
-                batt: Optional[float] = None
-                err_msg: Optional[str] = None
+                batt: float | None = None
+                err_msg: str | None = None
                 try:
                     t0 = time.perf_counter()
                     client.exchange(cmd_get_nxp_fw_version(), max_poll_retries=4, poll_delay_s=0.005, outer_retries=1)
@@ -598,14 +599,14 @@ def run_live_microcut_monitor(
         hb_thread.start()
 
         # Raw Input state
-        device_match_cache: Dict[int, bool] = {}
+        device_match_cache: dict[int, bool] = {}
         start_mono = time.perf_counter()
-        last_motion_ns: Optional[int] = None
+        last_motion_ns: int | None = None
         consecutive_motion = 0
         total_packets = 0
         motion_packets = 0
-        intervals_ms: List[float] = []
-        microcuts: List[MicroCutEvent] = []
+        intervals_ms: list[float] = []
+        microcuts: list[MicroCutEvent] = []
 
         def is_target_dongle(hdevice: int) -> bool:
             if hdevice in device_match_cache:
@@ -756,7 +757,7 @@ def run_live_microcut_monitor(
         )
 
         if json_log_path is not None:
-            payload: Dict[str, Any] = {
+            payload: dict[str, Any] = {
                 "snapshot": asdict(snapshot),
                 "host_audit": asdict(audit),
                 "summary": asdict(summary),

@@ -8,7 +8,7 @@ import json
 import platform
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .ble_transport import MouseBleUpdater
 from .diagnostics import (
@@ -44,7 +44,7 @@ def default_firmware_dir() -> Path:
     return pkg_root
 
 
-def load_manifest(fw_dir: Path) -> Dict[str, Any]:
+def load_manifest(fw_dir: Path) -> dict[str, Any]:
     manifest_path = fw_dir / "manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(
@@ -82,7 +82,7 @@ def cmd_info(fw_dir: Path) -> int:
     return 0
 
 
-def cmd_check(fw_dir: Path, check_dongle: bool, check_ble: bool, ble_address: Optional[str]) -> int:
+def cmd_check(fw_dir: Path, check_dongle: bool, check_ble: bool, ble_address: str | None) -> int:
     manifest = load_manifest(fw_dir)
     if not check_dongle and not check_ble:
         check_dongle = True
@@ -194,7 +194,7 @@ def cmd_update_dongle(
 def cmd_update_mouse(
     fw_dir: Path,
     *,
-    address: Optional[str],
+    address: str | None,
     force: bool,
     dry_run: bool,
     packet_delay_s: float = 0.004,
@@ -304,8 +304,8 @@ def cmd_debug(
     *,
     snapshot_only: bool,
     duration_s: float,
-    threshold_ms: Optional[float],
-    json_log: Optional[Path],
+    threshold_ms: float | None,
+    json_log: Path | None,
 ) -> int:
     target_ver = "1.02.00"
     try:
@@ -354,8 +354,8 @@ def cmd_debug(
 
 def cmd_config(
     *,
-    polling_rate: Optional[int],
-    idle_time: Optional[int],
+    polling_rate: int | None,
+    idle_time: int | None,
 ) -> int:
     with RazerDongleClient() as client:
         client.open(RAZER_VID, DONGLE_NORMAL_PID)
@@ -472,7 +472,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 

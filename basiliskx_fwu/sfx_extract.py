@@ -9,7 +9,7 @@ import struct
 import zipfile
 import zlib
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 ZIP_LOCAL_HEADER_SIG = b"PK\x03\x04"
 ZIP_EOCD_SIG = b"PK\x05\x06"
@@ -28,7 +28,7 @@ def _read_7bit_int(data: bytes, pos: int) -> tuple[int, int]:
         shift += 7
 
 
-def parse_dotnet_resources(raw: bytes) -> Dict[str, Any]:
+def parse_dotnet_resources(raw: bytes) -> dict[str, Any]:
     """Decode a ``.resources`` stream serialized with ``System.Resources.ResourceWriter``."""
     magic, _res_mgr_ver, hdr_len = struct.unpack_from("<III", raw, 0)
     if magic != DOTNET_RESOURCE_MAGIC:
@@ -48,7 +48,7 @@ def parse_dotnet_resources(raw: bytes) -> Dict[str, Any]:
     pos += 4
     name_section_offset = pos
 
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     for i in range(num_res):
         npos = name_section_offset + name_offsets[i]
         nlen, npos = _read_7bit_int(raw, npos)
@@ -103,7 +103,7 @@ def extract_zip_from_sfx(exe_bytes: bytes) -> zipfile.ZipFile:
     return zipfile.ZipFile(io.BytesIO(exe_bytes[start:]), "r")
 
 
-def extract_firmware_from_exe(exe_path: Path, out_dir: Path) -> Dict[str, Any]:
+def extract_firmware_from_exe(exe_path: Path, out_dir: Path) -> dict[str, Any]:
     """Extract dongle Intel HEX images, BLE mouse payloads, and manifest from a Razer ``.exe``."""
     exe_bytes = exe_path.read_bytes()
     with extract_zip_from_sfx(exe_bytes) as zf:
@@ -115,8 +115,8 @@ def extract_firmware_from_exe(exe_path: Path, out_dir: Path) -> Dict[str, Any]:
 
     nxp_num = int(res["DockFWLineNum"])
     flash_num = int(res["DockFlashFWLineNum"])
-    nxp_lines: List[str] = [str(res[f"DockFWLine{i}"]).rstrip("\r\n") for i in range(nxp_num)]
-    flash_lines: List[str] = [str(res[f"DockFlashFWLine{i}"]).rstrip("\r\n") for i in range(flash_num)]
+    nxp_lines: list[str] = [str(res[f"DockFWLine{i}"]).rstrip("\r\n") for i in range(nxp_num)]
+    flash_lines: list[str] = [str(res[f"DockFlashFWLine{i}"]).rstrip("\r\n") for i in range(flash_num)]
 
     out_dir.mkdir(parents=True, exist_ok=True)
     nxp_path = out_dir / "dongle_nxp.hex"
@@ -132,7 +132,7 @@ def extract_firmware_from_exe(exe_path: Path, out_dir: Path) -> Dict[str, Any]:
     dat_path.write_bytes(dat_bytes)
     bin_path.write_bytes(bin_bytes)
 
-    manifest: Dict[str, Any] = {
+    manifest: dict[str, Any] = {
         "product": res.get("ProductName", "Basilisk X HyperSpeed"),
         "dongle": {
             "vid": int(res["DockVID"], 16),

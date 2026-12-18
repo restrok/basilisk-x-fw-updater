@@ -3,7 +3,6 @@
 import struct
 import unittest
 from pathlib import Path
-from typing import List
 
 from basiliskx_fwu.hid_transport import (
     DongleUpdater,
@@ -35,7 +34,7 @@ class MockDongleState:
         self.erased_range = None
         self.nxp_memory: bytearray = bytearray()
         self.nordic_crc = 0xFFFF
-        self.nordic_lines_received: List[str] = []
+        self.nordic_lines_received: list[str] = []
         self.busy_once_nxp = True
         self.corrupt_verify = False
 
@@ -141,7 +140,7 @@ class MockHidBackend:
     def __init__(self, state: MockDongleState) -> None:
         self.state = state
 
-    def enumerate(self, vendor_id: int, product_id: int) -> List[HidDeviceInfo]:
+    def enumerate(self, vendor_id: int, product_id: int) -> list[HidDeviceInfo]:
         if vendor_id != RAZER_VID:
             return []
         if product_id == DONGLE_NORMAL_PID and not self.state.in_nxp_bl:
@@ -172,8 +171,8 @@ def _make_ihex_record(addr: int, rec_type: int, payload: bytes) -> str:
     return ":" + (raw + bytes([csum])).hex().upper()
 
 
-def _build_synthetic_ihex(data: bytes, base_addr: int = 0x0000, ext_linear: int = 0) -> List[str]:
-    lines: List[str] = []
+def _build_synthetic_ihex(data: bytes, base_addr: int = 0x0000, ext_linear: int = 0) -> list[str]:
+    lines: list[str] = []
     if ext_linear:
         lines.append(_make_ihex_record(0, 0x04, struct.pack(">H", ext_linear)))
     for off in range(0, len(data), 16):

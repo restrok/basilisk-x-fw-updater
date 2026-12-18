@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Callable, Iterable, List, Optional, Protocol, Sequence, Tuple
+from typing import Protocol
 
 from .protocol import (
     DONGLE_BL_BCD_PID,
@@ -67,7 +68,7 @@ class HidDeviceHandle(Protocol):
 
 
 class HidBackend(Protocol):
-    def enumerate(self, vendor_id: int, product_id: int) -> List[HidDeviceInfo]: ...
+    def enumerate(self, vendor_id: int, product_id: int) -> list[HidDeviceInfo]: ...
     def open_path(self, path: bytes | str) -> HidDeviceHandle: ...
 
 
@@ -83,9 +84,9 @@ class HidapiBackend:
             ) from exc
         self._hid = hid
 
-    def enumerate(self, vendor_id: int, product_id: int) -> List[HidDeviceInfo]:
+    def enumerate(self, vendor_id: int, product_id: int) -> list[HidDeviceInfo]:
         raw_list = self._hid.enumerate(vendor_id, product_id)
-        out: List[HidDeviceInfo] = []
+        out: list[HidDeviceInfo] = []
         for item in raw_list:
             out.append(
                 HidDeviceInfo(
@@ -149,13 +150,13 @@ class RazerDongleClient:
 
     def __init__(
         self,
-        backend: Optional[HidBackend] = None,
+        backend: HidBackend | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._backend = backend
         self._sleep = sleep_fn
-        self._handle: Optional[HidDeviceHandle] = None
-        self._current_pid: Optional[int] = None
+        self._handle: HidDeviceHandle | None = None
+        self._current_pid: int | None = None
 
     @property
     def backend(self) -> HidBackend:
@@ -171,7 +172,7 @@ class RazerDongleClient:
                 self._handle = None
                 self._current_pid = None
 
-    def __enter__(self) -> "RazerDongleClient":
+    def __enter__(self) -> RazerDongleClient:
         return self
 
     def __exit__(self, *args: object) -> None:
@@ -187,14 +188,14 @@ class RazerDongleClient:
                 "Verify the HyperSpeed USB dongle is plugged in (and udev rules on Linux)."
             )
 
-        last_err: Optional[Exception] = None
+        last_err: Exception | None = None
         probe_cmd = (
             cmd_get_bl_device_pid()
             if product_id == DONGLE_BL_PID
             else cmd_get_nxp_fw_version()
         )
         for info in candidates:
-            handle: Optional[HidDeviceHandle] = None
+            handle: HidDeviceHandle | None = None
             try:
                 handle = self.backend.open_path(info.path)
                 self._handle = handle
@@ -225,7 +226,7 @@ class RazerDongleClient:
         poll_interval_s: float = 0.5,
     ) -> HidDeviceInfo:
         deadline = time.monotonic() + timeout_s
-        last_err: Optional[Exception] = None
+        last_err: Exception | None = None
         while time.monotonic() < deadline:
             try:
                 return self.open(vendor_id, product_id)
@@ -256,7 +257,7 @@ class RazerDongleClient:
             raise ValueError(f"Expected 90-byte report, got {len(req90)}")
 
         wire_req = bytes([REPORT_ID]) + req90
-        last_err: Optional[Exception] = None
+        last_err: Exception | None = None
 
         for _outer in range(max(1, outer_retries)):
             # 1. HidD_SetFeature up to 3 attempts
@@ -303,7 +304,7 @@ class DongleUpdater:
         self.client = client
         self._sleep = sleep_fn
 
-    def read_versions(self) -> Tuple[str, str]:
+    def read_versions(self) -> tuple[str, str]:
         """Return ``(nxp_version, nordic_version)`` from an open normal dongle.
 
         Per ``FWUpdaterDLL.dll::GetFWVersion`` for ``dev_type == 4`` (Basilisk X
@@ -326,7 +327,7 @@ class DongleUpdater:
                 pass
         return nxp_ver, nordic_ver
 
-    def read_wireless_mouse_version(self) -> Optional[str]:
+    def read_wireless_mouse_version(self) -> str | None:
         """Query the wireless mouse firmware version over 2.4 GHz via ``(0x00, 0x87)``."""
         try:
             resp_87 = self.client.exchange(
@@ -344,7 +345,7 @@ class DongleUpdater:
         *,
         force: bool = False,
         dry_run: bool = False,
-        progress_cb: Optional[ProgressCallback] = None,
+        progress_cb: ProgressCallback | None = None,
     ) -> bool:
         """Flash NXP dongle firmware if needed. Returns True if an update ran."""
         image: ParsedHexImage = parse_intel_hex(hex_lines)
@@ -434,7 +435,7 @@ class DongleUpdater:
         *,
         force: bool = False,
         dry_run: bool = False,
-        progress_cb: Optional[ProgressCallback] = None,
+        progress_cb: ProgressCallback | None = None,
     ) -> bool:
         """Flash Nordic RF IC on the dongle via Razer Flash Bootloader."""
         clean_lines = [line.strip("\r\n") for line in hex_lines if line.strip()]
