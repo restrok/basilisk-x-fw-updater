@@ -50,14 +50,30 @@ source .venv/bin/activate
 pip install -e .
 ```
 
-### 2. Extract Official Firmware Payloads
+### 2. Download & Extract Official Firmware Payloads
 
-Download the official **Basilisk X HyperSpeed Firmware Updater** (`.exe`) from [Razer Support](https://mysupport.razer.com/), then extract the payloads locally:
+Download the official **Razer Basilisk X HyperSpeed Firmware Updater (`v1.02.00_r2`, RZ01-03150)** from Razer Support:
+
+- **Official Razer Support Page:** [Razer Basilisk X HyperSpeed Firmware Updater | RZ01-03150](https://mysupport.razer.com/app/answers/detail/a_id/4553/~/razer-basilisk-x-hyperspeed-firmware-updater-%7C-rz01-03150)
+
+Then extract the firmware payloads locally on Windows, macOS, or Linux:
 
 ```bash
 basiliskx-fwu extract-exe "/path/to/Basilisk X HyperSpeed_FirmwareUpdater_v1.02.00_r2.exe"
 basiliskx-fwu info
 ```
+
+#### Verified Official Checksums (`v1.02.00_r2`)
+
+If you obtain the installer from an archive/mirror (e.g., Wayback Machine), verify its SHA-256 hash before extracting or flashing:
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Basilisk X HyperSpeed_FirmwareUpdater_v1.02.00_r2.exe` | 13,977,424 B | `0c797916048ca51d72581a39e15ef5ff53703b905e777d376a55e79ebad71405` |
+| `dongle_nxp.hex` (extracted) | 720 lines | `0320f16286c39c2126b1e63344af7d38320340c5b10fa9f9cdb210f3cb5cc498` |
+| `dongle_nordic.hex` (extracted) | 1,750 lines | `34e23c1d9a9dc5ccb5345397d7a33fe8c67def453bc35aa2007762b03f4563c2` |
+| `Madison_Mouse.dat` (extracted) | 137 B | `357ed1fb44e7715cd9bf68404540dfbd66904d66859d1c1b2874cebb4da6caba` |
+| `Madison_Mouse.bin` (extracted) | 86,136 B | `464d5841032a6b0b5f141efe698028f412088e996f3e77f73176588628e90843` |
 
 ### 3. Check Current Firmware Versions
 
