@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Basilisk X HyperSpeed · Open Control</title>
+  <style>
+    :root {
+      --bg: #0c0e10;
+      --card: #15181c;
+      --card-2: #111418;
+      --border: #262b33;
+      --text: #e8ecef;
+      --muted: #8b95a1;
+      --accent: #44d62c;
+      --accent-dim: rgba(68, 214, 44, 0.14);
+      --warn: #ffb347;
+      --danger: #ff5c5c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      line-height: 1.45;
+      padding: 24px 16px 56px;
+    }
+    .wrap { max-width: 800px; margin: 0 auto; display: grid; gap: 16px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      padding: 16px 20px; background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    }
+    .title { display: flex; align-items: center; gap: 12px; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--accent); box-shadow: 0 0 10px var(--accent); flex-shrink: 0;
+    }
+    .dot.err { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+    h1 { font-size: 17px; margin: 0; font-weight: 600; }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+      background: #1d2228; border: 1px solid var(--border);
+    }
+    .badge.batt-low { color: var(--warn); border-color: #664416; }
+    .alert {
+      padding: 12px 16px; border-radius: 10px; font-size: 13px;
+      background: rgba(255, 179, 71, 0.1); border: 1px solid #664416; color: #ffd08a;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
+    }
+    .card-head {
+      display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; gap: 12px; flex-wrap: wrap;
+    }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0; }
+    .dpi-readout { font-size: 30px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .dpi-unit { font-size: 14px; color: var(--muted); font-weight: 500; margin-left: 4px; }
+    .row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+    input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--accent); cursor: pointer; }
+    input[type="number"], select {
+      padding: 7px 10px; border-radius: 8px; background: #0f1215; color: var(--text);
+      border: 1px solid var(--border); font-size: 13px; font-weight: 600;
+    }
+    input[type="number"] { width: 88px; font-variant-numeric: tabular-nums; }
+    button {
+      background: #1d2228; color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 13px; font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.12s ease;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #081205; border-color: var(--accent); }
+    button.primary:hover { filter: brightness(1.08); }
+    button.active { background: var(--accent-dim); color: var(--accent); border-color: var(--accent); }
+    button.small { padding: 5px 10px; font-size: 12px; }
+    .stages-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 8px; margin-top: 8px; }
+    .stage-box {
+      background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px; display: grid; gap: 6px;
+    }
+    .stage-box.active { border-color: var(--accent); background: rgba(68, 214, 44, 0.06); }
+    .stage-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); }
+    .stage-box input[type="number"] { width: 100%; }
+    .btn-list { display: grid; gap: 8px; }
+    .btn-row {
+      display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 10px; align-items: center;
+      padding: 10px 12px; background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+    }
+    @media (max-width: 620px) { .btn-row { grid-template-columns: 1fr; } }
+    .btn-name { font-size: 13px; font-weight: 600; }
+    .btn-cur { font-size: 12px; color: var(--accent); margin-top: 2px; }
+    .segmented { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+    .check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+    .check input { accent-color: var(--accent); }
+    .status-bar {
+      font-size: 13px; padding: 10px 14px; border-radius: 8px;
+      background: #12161a; border: 1px solid var(--border); color: var(--muted);
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .status-bar.ok { border-color: #264d1f; color: #9ee88e; }
+    .status-bar.err { border-color: #5c2323; color: #ff9c9c; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title">
+        <div id="connDot" class="dot"></div>
+        <div>
+          <h1 id="devName">Detecting Razer mouse...</h1>
+          <div id="devMeta" class="meta">VID:PID · Firmware · Serial</div>
+        </div>
+      </div>
+      <div class="badges">
+        <span id="battBadge" class="badge">Battery: --%</span>
+        <button id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div id="battAlert" class="alert hidden"></div>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Sensitivity (DPI) &amp; Onboard Stages</h2>
+        <div><span id="dpiReadout" class="dpi-readout">----</span><span class="dpi-unit">DPI</span></div>
+      </div>
+
+      <div class="row">
+        <input id="dpiSlider" type="range" min="100" max="16000" step="50" value="800" />
+        <input id="dpiX" type="number" min="100" max="16000" step="50" value="800" />
+        <input id="dpiY" class="hidden" type="number" min="100" max="16000" step="50" value="800" />
+        <button id="applyDpiBtn" class="primary" type="button">Apply DPI</button>
+      </div>
+
+      <div class="row" style="justify-content: space-between;">
+        <label class="check">
+          <input id="splitXY" type="checkbox" />
+          Independent X / Y axes
+        </label>
+        <div class="badges">
+          <button id="addStageBtn" class="small" type="button">+ Stage</button>
+          <button id="remStageBtn" class="small" type="button">- Stage</button>
+          <button id="saveStagesBtn" class="small primary" type="button">Save Stages</button>
+        </div>
+      </div>
+
+      <div id="stagesGrid" class="stages-grid"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Onboard Button Mapping (0x02:0x0C)</h2>
+        <span class="meta">Stored in mouse memory without background software</span>
+      </div>
+      <div id="buttonsList" class="btn-list"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Polling Rate &amp; Power</h2>
+      </div>
+
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <div style="font-size: 14px; font-weight: 600;">Polling Rate</div>
+          <div class="meta">500 Hz saves AA battery; 1000 Hz minimizes latency</div>
+        </div>
+        <div class="segmented" id="pollGroup">
+          <button type="button" data-hz="125">125 Hz</button>
+          <button type="button" data-hz="500">500 Hz</button>
+          <button type="button" data-hz="1000">1000 Hz</button>
+        </div>
+      </div>
+
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 14px 0;" />
+
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <div style="font-size: 14px; font-weight: 600;">Wireless Idle Sleep (<span id="idleLabel">5 min</span>)</div>
+          <div class="meta">Inactivity timeout before entering low-power sleep</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <input id="idleSlider" type="range" min="1" max="15" step="1" value="5" style="min-width: 140px;" />
+          <button id="applyIdleBtn" type="button">Save</button>
+        </div>
+      </div>
+
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 14px 0;" />
+
+      <div class="row" style="justify-content: space-between; margin-bottom: 0;">
+        <div>
+          <div style="font-size: 14px; font-weight: 600;">Low Battery LED Warning (<span id="lowBattLabel">15%</span>)</div>
+          <div class="meta">Threshold percentage for low-battery warning blink (5%–25%)</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <input id="lowBattSlider" type="range" min="5" max="25" step="1" value="15" style="min-width: 140px;" />
+          <button id="applyLowBattBtn" type="button">Save</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="statusBar" class="status-bar">
+      <span id="statusMsg">Ready (driverless 2.4 GHz HID)</span>
+      <span class="meta">127.0.0.1 · basiliskx-fwu</span>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    const BUTTON_ACTIONS = [
+      { id: "mouse:1", label: "Mouse: Left Click", kind: 0x01, payload: [0x01] },
+      { id: "mouse:2", label: "Mouse: Right Click", kind: 0x01, payload: [0x02] },
+      { id: "mouse:3", label: "Mouse: Middle Click", kind: 0x01, payload: [0x03] },
+      { id: "mouse:4", label: "Mouse: Button 4 (Back)", kind: 0x01, payload: [0x04] },
+      { id: "mouse:5", label: "Mouse: Button 5 (Forward)", kind: 0x01, payload: [0x05] },
+      { id: "mouse:9", label: "Mouse: Scroll Up", kind: 0x01, payload: [0x09] },
+      { id: "mouse:10", label: "Mouse: Scroll Down", kind: 0x01, payload: [0x0a] },
+      { id: "dpi:6", label: "DPI: DPI Cycle", kind: 0x06, payload: [0x06] },
+      { id: "dpi:1", label: "DPI: Stage Up (+)", kind: 0x06, payload: [0x01] },
+      { id: "dpi:2", label: "DPI: Stage Down (-)", kind: 0x06, payload: [0x02] },
+      { id: "key:08+06", label: "macOS: Cmd + C (Copy)", kind: 0x02, payload: [0x08, 0x06] },
+      { id: "key:08+19", label: "macOS: Cmd + V (Paste)", kind: 0x02, payload: [0x08, 0x19] },
+      { id: "key:08+1a", label: "macOS: Cmd + W (Close Tab)", kind: 0x02, payload: [0x08, 0x1a] },
+      { id: "key:08+2b", label: "macOS: Cmd + Tab", kind: 0x02, payload: [0x08, 0x2b] },
+      { id: "key:01+52", label: "macOS: Ctrl + Up (Mission Control)", kind: 0x02, payload: [0x01, 0x52] },
+      { id: "key:01+06", label: "Win/Linux: Ctrl + C", kind: 0x02, payload: [0x01, 0x06] },
+      { id: "key:01+19", label: "Win/Linux: Ctrl + V", kind: 0x02, payload: [0x01, 0x19] },
+      { id: "key:01+1a", label: "Win/Linux: Ctrl + W", kind: 0x02, payload: [0x01, 0x1a] },
+      { id: "key:00+29", label: "Key: Esc", kind: 0x02, payload: [0x00, 0x29] },
+      { id: "disabled", label: "Disabled", kind: 0x00, payload: [] },
+    ];
+
+    let state = {
+      stages: [[800, 800]],
+      active_stage: 1,
+      buttons: [],
+    };
+
+    function setStatus(msg, kind = "") {
+      const bar = $("statusBar");
+      bar.className = "status-bar" + (kind ? " " + kind : "");
+      $("statusMsg").textContent = msg;
+    }
+
+    async function api(path, body = null) {
+      const opts = body
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+        : { method: "GET" };
+      const res = await fetch(path, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "HTTP error " + res.status);
+      return data;
+    }
+
+    function updateDpiUI(x, y) {
+      $("dpiReadout").textContent = x === y ? `${x}` : `${x} × ${y}`;
+      $("dpiSlider").value = x;
+      $("dpiX").value = x;
+      $("dpiY").value = y;
+      if (x !== y) {
+        $("splitXY").checked = true;
+        $("dpiY").classList.remove("hidden");
+      }
+    }
+
+    function renderStages() {
+      const grid = $("stagesGrid");
+      grid.innerHTML = "";
+      state.stages.forEach((pair, idx) => {
+        const num = idx + 1;
+        const isActive = num === state.active_stage;
+        const box = document.createElement("div");
+        box.className = "stage-box" + (isActive ? " active" : "");
+
+        const top = document.createElement("div");
+        top.className = "stage-top";
+        top.innerHTML = `<span>Stage ${num}</span>`;
+        const useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.className = "small" + (isActive ? " active" : "");
+        useBtn.textContent = isActive ? "Active" : "Use";
+        useBtn.onclick = () => saveStages(num);
+        top.appendChild(useBtn);
+
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.min = "100";
+        inp.max = "16000";
+        inp.step = "50";
+        inp.value = pair[0];
+        inp.onchange = () => {
+          const val = Math.max(100, Math.min(16000, Number(inp.value) || 800));
+          state.stages[idx] = [val, val];
+        };
+
+        box.appendChild(top);
+        box.appendChild(inp);
+        grid.appendChild(box);
+      });
+    }
+
+    function findMatchingActionId(btn) {
+      const found = BUTTON_ACTIONS.find(
+        (a) => a.kind === btn.kind && JSON.stringify(a.payload) === JSON.stringify(btn.payload)
+      );
+      return found ? found.id : "";
+    }
+
+    function renderButtons() {
+      const list = $("buttonsList");
+      list.innerHTML = "";
+      state.buttons.forEach((btn) => {
+        const row = document.createElement("div");
+        row.className = "btn-row";
+
+        const info = document.createElement("div");
+        info.innerHTML = `<div class="btn-name">${btn.name} <span class="meta">(0x${btn.slot.toString(16).padStart(2, "0")})</span></div>
+                          <div class="btn-cur">Current: ${btn.label}</div>`;
+
+        const sel = document.createElement("select");
+        const curId = findMatchingActionId(btn);
+        if (!curId) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = `Current (${btn.label})`;
+          sel.appendChild(opt);
+        }
+        BUTTON_ACTIONS.forEach((act) => {
+          const opt = document.createElement("option");
+          opt.value = act.id;
+          opt.textContent = act.label;
+          if (act.id === curId) opt.selected = true;
+          sel.appendChild(opt);
+        });
+
+        const apply = document.createElement("button");
+        apply.type = "button";
+        apply.className = "small";
+        apply.textContent = "Apply";
+        apply.onclick = async () => {
+          const chosen = BUTTON_ACTIONS.find((a) => a.id === sel.value);
+          if (!chosen) return;
+          if (btn.slot === 0x01 && chosen.id !== "mouse:1") {
+            if (!confirm("Remap Left Click? Make sure you still have a primary click button.")) return;
+          }
+          try {
+            setStatus(`Saving ${btn.name}...`);
+            const updated = await api("/api/button", {
+              slot: btn.slot,
+              kind: chosen.kind,
+              payload: chosen.payload,
+              hypershift: 0,
+            });
+            const idx = state.buttons.findIndex((x) => x.slot === btn.slot);
+            if (idx >= 0) state.buttons[idx] = updated;
+            renderButtons();
+            setStatus(`${btn.name} -> ${updated.label}`, "ok");
+          } catch (err) {
+            setStatus(err.message, "err");
+          }
+        };
+
+        row.appendChild(info);
+        row.appendChild(sel);
+        row.appendChild(apply);
+        list.appendChild(row);
+      });
+    }
+
+    function updatePollingUI(hz) {
+      document.querySelectorAll("#pollGroup button").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.hz) === hz);
+      });
+    }
+
+    function updateIdleUI(seconds) {
+      const mins = Math.max(1, Math.min(15, Math.round(seconds / 60)));
+      $("idleSlider").value = mins;
+      $("idleLabel").textContent = `${mins} min`;
+    }
+
+    function updateLowBattUI(pct) {
+      const v = Math.max(5, Math.min(25, pct));
+      $("lowBattSlider").value = v;
+      $("lowBattLabel").textContent = `${v}%`;
+    }
+
+    function updateBatteryAlert(battery, polling) {
+      const el = $("battAlert");
+      if (battery <= 15) {
+        el.classList.remove("hidden");
+        el.textContent =
+          `Low battery (${battery}%): replace the AA battery soon` +
+          (polling === 1000 ? " or switch to 500 Hz to prevent wireless dropouts." : ".");
+      } else {
+        el.classList.add("hidden");
+      }
+    }
+
+    async function loadStatus() {
+      try {
+        const s = await api("/api/status");
+        $("connDot").classList.remove("err");
+        $("devName").textContent = s.name;
+        $("devMeta").textContent =
+          `${s.vid}:${s.pid} · Dongle NXP ${s.nxp_version} · Nordic ${s.nordic_version} · Mouse ${s.mouse_version}` +
+          (s.serial ? ` · S/N ${s.serial}` : "");
+        const batt = $("battBadge");
+        batt.textContent = `Battery: ${s.battery}%`;
+        batt.classList.toggle("batt-low", s.battery <= 15);
+        updateBatteryAlert(s.battery, s.polling_rate);
+        updateDpiUI(s.dpi_x, s.dpi_y);
+        state.stages = s.stages;
+        state.active_stage = s.active_stage;
+        state.buttons = s.buttons;
+        renderStages();
+        renderButtons();
+        updatePollingUI(s.polling_rate);
+        updateIdleUI(s.idle_time);
+        updateLowBattUI(s.low_battery_threshold);
+        setStatus("Synchronized with mouse", "ok");
+      } catch (err) {
+        $("connDot").classList.add("err");
+        setStatus(err.message, "err");
+      }
+    }
+
+    async function saveStages(activeStage = state.active_stage) {
+      try {
+        setStatus("Saving DPI stages...");
+        const res = await api("/api/stages", {
+          stages: state.stages,
+          active_stage: Math.min(activeStage, state.stages.length),
+        });
+        state.stages = res.stages;
+        state.active_stage = res.active_stage;
+        updateDpiUI(res.dpi_x, res.dpi_y);
+        renderStages();
+        setStatus(`Saved stages (active #${res.active_stage}: ${res.dpi_x} DPI)`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    }
+
+    async function applyDpi(x, y) {
+      try {
+        setStatus("Applying DPI...");
+        const res = await api("/api/dpi", { dpi_x: x, dpi_y: y, store: true });
+        updateDpiUI(res.dpi_x, res.dpi_y);
+        setStatus(`DPI updated to ${res.dpi_x} × ${res.dpi_y}`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    }
+
+    $("dpiSlider").oninput = (e) => {
+      $("dpiX").value = e.target.value;
+      if (!$("splitXY").checked) $("dpiY").value = e.target.value;
+    };
+    $("splitXY").onchange = (e) => {
+      $("dpiY").classList.toggle("hidden", !e.target.checked);
+      if (!e.target.checked) $("dpiY").value = $("dpiX").value;
+    };
+    $("applyDpiBtn").onclick = () => {
+      const x = Number($("dpiX").value);
+      const y = $("splitXY").checked ? Number($("dpiY").value) : x;
+      applyDpi(x, y);
+    };
+
+    $("addStageBtn").onclick = () => {
+      if (state.stages.length >= 5) return;
+      const last = state.stages[state.stages.length - 1][0];
+      const next = Math.min(16000, last + 400);
+      state.stages.push([next, next]);
+      renderStages();
+    };
+    $("remStageBtn").onclick = () => {
+      if (state.stages.length <= 1) return;
+      state.stages.pop();
+      if (state.active_stage > state.stages.length) state.active_stage = state.stages.length;
+      renderStages();
+    };
+    $("saveStagesBtn").onclick = () => saveStages(state.active_stage);
+
+    document.querySelectorAll("#pollGroup button").forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const hz = Number(btn.dataset.hz);
+          const res = await api("/api/polling", { hz });
+          updatePollingUI(res.polling_rate);
+          setStatus(`Polling rate set to ${res.polling_rate} Hz`, "ok");
+          loadStatus();
+        } catch (err) {
+          setStatus(err.message, "err");
+        }
+      };
+    });
+
+    $("idleSlider").oninput = (e) => { $("idleLabel").textContent = `${e.target.value} min`; };
+    $("applyIdleBtn").onclick = async () => {
+      try {
+        const res = await api("/api/idle", { seconds: Number($("idleSlider").value) * 60 });
+        updateIdleUI(res.idle_time);
+        setStatus(`Idle sleep saved at ${Math.round(res.idle_time / 60)} min`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    };
+
+    $("lowBattSlider").oninput = (e) => { $("lowBattLabel").textContent = `${e.target.value}%`; };
+    $("applyLowBattBtn").onclick = async () => {
+      try {
+        const res = await api("/api/low_battery", { percent: Number($("lowBattSlider").value) });
+        updateLowBattUI(res.low_battery_threshold);
+        setStatus(`Low battery threshold saved at ${res.low_battery_threshold}%`, "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    };
+
+    $("refreshBtn").onclick = loadStatus;
+    loadStatus();
+  </script>
+</body>
+</html>

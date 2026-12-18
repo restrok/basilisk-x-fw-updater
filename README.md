@@ -29,7 +29,7 @@ An open-source, cross-platform Python 3 firmware updater and **2.4 GHz micro-stu
   - Reads live dongle/mouse telemetry over 2.4 GHz: NXP FW, Dongle Nordic FW, Mouse RF FW, polling rate, battery level, DPI, idle sleep timeout, and USB/RF round-trip latency.
   - Audits Windows USB topology (flags intermediate USB 3.x hubs that radiate 2.4 GHz noise), USB Selective Suspend, and device power-off settings.
   - Captures real-time raw mouse HID packets (Win32 Raw Input API, filtered strictly to `VID_1532&PID_0083`) with microsecond timestamps and correlates packet gaps against concurrent USB/RF dongle heartbeats to classify dropouts as **`USB_STALL`**, **`RF_LINK_DROP`**, or **`RF_PACKET_GAP`**.
-- **Driverless Configuration (`config`):** Inspect or change 2.4 GHz polling rate (`125` / `500` / `1000` Hz) and idle sleep timeout (`60`–`900` s) without Razer Synapse.
+- **Driverless Configuration (`config`) & Local Web UI (`web`):** Configure DPI, up to 5 onboard DPI stages, onboard button remapping (`0x02:0x0C` — e.g. side shortcuts or disabling a damaged DPI button), polling rate (`125` / `500` / `1000` Hz), idle sleep timeout (`60`–`900` s), and low-battery LED warning threshold without Razer Synapse. Includes a zero-dependency macOS `IOKit` fallback (`IOUSBDeviceInterface`) that works without Input Monitoring TCC permissions.
 
 ---
 
@@ -132,11 +132,17 @@ Move the mouse continuously during the capture window to measure real polling ra
 basiliskx-fwu debug --duration 30 --json-log telemetry.json
 ```
 
-### Configure Polling Rate & Idle Sleep Without Synapse
+### Configure Mouse & Launch Local Web UI Without Synapse
 
 ```bash
-basiliskx-fwu config
-basiliskx-fwu config --polling-rate 1000 --idle-time 300
+# Open lightweight graphical Web UI at http://127.0.0.1:8765/
+basiliskx-fwu web
+
+# Or configure directly from the CLI
+basiliskx-fwu config --buttons
+basiliskx-fwu config --dpi 900 --polling-rate 500 --idle-time 300
+basiliskx-fwu config --stages 800 1400 2400 --active-stage 2
+basiliskx-fwu config --bind 0x60 0x00  # disable top DPI button
 ```
 
 ---
@@ -150,7 +156,7 @@ basiliskx-fwu config --polling-rate 1000 --idle-time 300
   ```
   Reload with: `sudo udevadm control --reload-rules && sudo udevadm trigger`.
 - **Linux (BLE):** Ensure `bluez` is running and your user has D-Bus Bluetooth permissions.
-- **macOS:** Grant **Bluetooth** and **Input Monitoring** permissions to your terminal/Python binary in *System Settings -> Privacy & Security*.
+- **macOS:** Grant **Bluetooth** permissions (for BLE mouse updates) in *System Settings -> Privacy & Security*. For 2.4 GHz USB dongle commands (`config`, `web`, `debug --snapshot`), `basiliskx-fwu` automatically falls back to native `IOKit` if `hidapi` lacks **Input Monitoring** permission.
 - **Windows:** No extra driver needed. Close Razer Synapse while flashing to avoid concurrent HID Feature Report access.
 
 ---

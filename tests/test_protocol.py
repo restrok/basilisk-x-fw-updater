@@ -13,21 +13,32 @@ from basiliskx_fwu.protocol import (
     STATUS_SUCCESS,
     ProtocolError,
     build_razer_report,
+    cmd_get_button_mapping,
+    cmd_get_dpi_stages,
+    cmd_get_low_battery_threshold,
     cmd_get_nxp_fw_version,
     cmd_nxp_dfu_program,
     cmd_program_nordic_hex_line,
+    cmd_set_button_mapping,
+    cmd_set_dpi,
+    cmd_set_dpi_stages,
     cmd_set_idle_time,
+    cmd_set_low_battery_threshold,
     cmd_set_polling_rate,
     cmd_verify_nordic_crc,
     compare_versions,
     crc16_razer,
     crc32_ieee,
+    describe_button_binding,
     parse_battery,
     parse_bl_device_pid,
+    parse_button_mapping,
     parse_dfu_response,
     parse_dpi,
+    parse_dpi_stages,
     parse_idle_time,
     parse_intel_hex,
+    parse_low_battery_threshold,
     parse_nordic_fw_version,
     parse_nxp_dfu_verify,
     parse_nxp_fw_version,
@@ -233,6 +244,33 @@ class ProtocolTests(unittest.TestCase):
 
         hbs_ok = [HeartbeatSample(ts=100.0, usb_ok=True, usb_rtt_ms=4.0, rf_ok=True, rf_rtt_ms=5.0, battery_pct=60.8)]
         self.assertEqual(classify_microcut(100.1, hbs_ok)[0], "RF_PACKET_GAP")
+
+    def test_dpi_stages_buttons_and_low_battery_codecs(self) -> None:
+        dpi_cmd = cmd_set_dpi(900, 1200)
+        self.assertEqual((dpi_cmd[6], dpi_cmd[7]), (0x04, 0x05))
+        self.assertEqual(dpi_cmd[8:13], b"\x01\x03\x84\x04\xb0")
+
+        stages_cmd = cmd_set_dpi_stages([(800, 800), (1400, 1400), (2400, 2400)], active_stage=2)
+        self.assertEqual((stages_cmd[6], stages_cmd[7], stages_cmd[5]), (0x04, 0x06, 0x26))
+        stages_resp = build_razer_report(0x04, 0x86, 0x26, stages_cmd[8:46], status=STATUS_SUCCESS)
+        self.assertEqual(parse_dpi_stages(stages_resp), (2, [(800, 800), (1400, 1400), (2400, 2400)]))
+        self.assertEqual(cmd_get_dpi_stages()[8], 0x01)
+
+        low_batt_cmd = cmd_set_low_battery_threshold(15)
+        self.assertEqual((low_batt_cmd[6], low_batt_cmd[7]), (0x07, 0x01))
+        low_batt_resp = build_razer_report(0x07, 0x81, 0x01, bytes([low_batt_cmd[8]]), status=STATUS_SUCCESS)
+        self.assertEqual(parse_low_battery_threshold(low_batt_resp), 15)
+        self.assertEqual((cmd_get_low_battery_threshold()[6], cmd_get_low_battery_threshold()[7]), (0x07, 0x81))
+
+        bind_cmd = cmd_set_button_mapping(0x04, 0x02, bytes([0x08, 0x1A]))
+        self.assertEqual((bind_cmd[6], bind_cmd[7], bind_cmd[5]), (0x02, 0x0C, 0x0A))
+        bind_resp = build_razer_report(0x02, 0x8C, 0x0A, bind_cmd[8:18], status=STATUS_SUCCESS)
+        parsed_btn = parse_button_mapping(bind_resp, requested_slot=0x04)
+        self.assertEqual(parsed_btn.slot, 0x04)
+        self.assertEqual(parsed_btn.label, "Cmd/Win + W")
+        self.assertEqual(describe_button_binding(0x00, b""), "Disabled")
+        self.assertEqual(describe_button_binding(0x06, b"\x06"), "DPI Cycle")
+        self.assertEqual((cmd_get_button_mapping(0x60)[6], cmd_get_button_mapping(0x60)[7]), (0x02, 0x8C))
 
 
 if __name__ == "__main__":

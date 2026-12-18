@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
+import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from .protocol import (
     DONGLE_BL_BCD_PID,
@@ -145,6 +147,254 @@ class _CtypesHidHandle:
         self._dev.close()  # type: ignore[attr-defined]
 
 
+class MacOSIOKitBackend:
+    """Zero-dependency macOS backend via IOKit ``IOUSBDeviceInterface::DeviceRequest``.
+
+    Avoids macOS TCC Input Monitoring blocks that affect ``IOHIDDeviceOpen`` on
+    mouse HID interfaces when sending 90-byte Razer Feature Reports.
+    """
+
+    class _CFUUIDBytes(ctypes.Structure):
+        _fields_ = [("bytes", ctypes.c_uint8 * 16)]
+
+    class _IOUSBDevRequest(ctypes.Structure):
+        _fields_ = [
+            ("bmRequestType", ctypes.c_uint8),
+            ("bRequest", ctypes.c_uint8),
+            ("wValue", ctypes.c_uint16),
+            ("wIndex", ctypes.c_uint16),
+            ("wLength", ctypes.c_uint16),
+            ("pData", ctypes.c_void_p),
+            ("wLenDone", ctypes.c_uint32),
+        ]
+
+    def __init__(self) -> None:
+        if sys.platform != "darwin":
+            raise RuntimeError("MacOSIOKitBackend is only supported on macOS")
+        self._cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        self._iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+        self._setup_bindings()
+
+    def _setup_bindings(self) -> None:
+        cf, iokit = self._cf, self._iokit
+        c_vp, c_u32, c_i32, c_cp, c_l = (
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_int32,
+            ctypes.c_char_p,
+            ctypes.c_long,
+        )
+        cf.CFRelease.argtypes = [c_vp]
+        cf.CFRelease.restype = None
+        cf.CFStringCreateWithCString.argtypes = [c_vp, c_cp, c_u32]
+        cf.CFStringCreateWithCString.restype = c_vp
+        cf.CFStringGetCString.argtypes = [c_vp, c_cp, c_l, c_u32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFNumberGetValue.argtypes = [c_vp, c_l, c_vp]
+        cf.CFNumberGetValue.restype = ctypes.c_bool
+        cf.CFUUIDGetConstantUUIDWithBytes.argtypes = [c_vp] + [ctypes.c_uint8] * 16
+        cf.CFUUIDGetConstantUUIDWithBytes.restype = c_vp
+        cf.CFUUIDGetUUIDBytes.argtypes = [c_vp]
+        cf.CFUUIDGetUUIDBytes.restype = self._CFUUIDBytes
+
+        iokit.IOServiceMatching.argtypes = [c_cp]
+        iokit.IOServiceMatching.restype = c_vp
+        iokit.IOServiceGetMatchingServices.argtypes = [c_u32, c_vp, ctypes.POINTER(c_u32)]
+        iokit.IOServiceGetMatchingServices.restype = c_i32
+        iokit.IOIteratorNext.argtypes = [c_u32]
+        iokit.IOIteratorNext.restype = c_u32
+        iokit.IOObjectRelease.argtypes = [c_u32]
+        iokit.IOObjectRelease.restype = c_i32
+        iokit.IORegistryEntryCreateCFProperty.argtypes = [c_u32, c_vp, c_vp, c_u32]
+        iokit.IORegistryEntryCreateCFProperty.restype = c_vp
+        iokit.IOCreatePlugInInterfaceForService.argtypes = [
+            c_u32,
+            c_vp,
+            c_vp,
+            ctypes.POINTER(c_vp),
+            ctypes.POINTER(c_i32),
+        ]
+        iokit.IOCreatePlugInInterfaceForService.restype = c_i32
+
+    def _cfstr(self, s: str) -> ctypes.c_void_p:
+        return self._cf.CFStringCreateWithCString(None, s.encode("utf-8"), 0x08000100)
+
+    def _get_reg_int(self, service: int, key: str) -> int | None:
+        k = self._cfstr(key)
+        val = self._iokit.IORegistryEntryCreateCFProperty(service, k, None, 0)
+        self._cf.CFRelease(k)
+        if not val:
+            return None
+        out = ctypes.c_int32(0)
+        ok = self._cf.CFNumberGetValue(val, 3, ctypes.byref(out))
+        self._cf.CFRelease(val)
+        return int(out.value) if ok else None
+
+    def _get_reg_str(self, service: int, key: str) -> str:
+        k = self._cfstr(key)
+        val = self._iokit.IORegistryEntryCreateCFProperty(service, k, None, 0)
+        self._cf.CFRelease(k)
+        if not val:
+            return ""
+        buf = ctypes.create_string_buffer(256)
+        ok = self._cf.CFStringGetCString(val, buf, 256, 0x08000100)
+        self._cf.CFRelease(val)
+        return buf.value.decode("utf-8", errors="replace") if ok else ""
+
+    def _matching_services(self, vendor_id: int, product_id: int) -> list[tuple[int, str]]:
+        match = self._iokit.IOServiceMatching(b"IOUSBDevice")
+        iterator = ctypes.c_uint32(0)
+        kr = self._iokit.IOServiceGetMatchingServices(0, match, ctypes.byref(iterator))
+        if kr != 0:
+            raise OSError(f"IOServiceGetMatchingServices failed: 0x{kr & 0xFFFFFFFF:08x}")
+        found: list[tuple[int, str]] = []
+        try:
+            while True:
+                svc = int(self._iokit.IOIteratorNext(iterator))
+                if not svc:
+                    break
+                vid = self._get_reg_int(svc, "idVendor")
+                pid = self._get_reg_int(svc, "idProduct")
+                if vid == vendor_id and pid == product_id:
+                    found.append((svc, self._get_reg_str(svc, "USB Product Name")))
+                else:
+                    self._iokit.IOObjectRelease(svc)
+        finally:
+            self._iokit.IOObjectRelease(iterator)
+        return found
+
+    def enumerate(self, vendor_id: int, product_id: int) -> list[HidDeviceInfo]:
+        services = self._matching_services(vendor_id, product_id)
+        out: list[HidDeviceInfo] = []
+        for idx, (svc, name) in enumerate(services):
+            self._iokit.IOObjectRelease(svc)
+            out.append(
+                HidDeviceInfo(
+                    path=f"iokit:{vendor_id:04x}:{product_id:04x}:{idx}",
+                    vendor_id=vendor_id,
+                    product_id=product_id,
+                    interface_number=0,
+                    usage_page=0xFF00,
+                    usage=0x02,
+                    product_string=name,
+                )
+            )
+        return out
+
+    def open_path(self, path: bytes | str) -> HidDeviceHandle:
+        path_str = path.decode("utf-8") if isinstance(path, bytes) else path
+        parts = path_str.split(":")
+        if len(parts) != 4 or parts[0] != "iokit":
+            raise OSError(f"Invalid IOKit device path: {path_str}")
+        vid, pid, target_idx = int(parts[1], 16), int(parts[2], 16), int(parts[3])
+        services = self._matching_services(vid, pid)
+        if target_idx >= len(services):
+            for svc, _ in services:
+                self._iokit.IOObjectRelease(svc)
+            raise OSError(f"IOKit device index {target_idx} not found for {vid:04X}:{pid:04X}")
+        target_svc = services[target_idx][0]
+        for idx, (svc, _) in enumerate(services):
+            if idx != target_idx:
+                self._iokit.IOObjectRelease(svc)
+        return _MacOSIOKitHandle(self, target_svc)
+
+
+class _MacOSIOKitHandle:
+    def __init__(self, backend: MacOSIOKitBackend, service: int) -> None:
+        self._b = backend
+        self._service = service
+        self._dev: ctypes.c_void_p | None = None
+        self._opened = False
+        self._open()
+
+    @staticmethod
+    def _vtable_fn(com_ptr: ctypes.c_void_p, index: int, fn_type: Any) -> Any:
+        vtable = ctypes.cast(com_ptr, ctypes.POINTER(ctypes.c_void_p))[0]
+        fn_addr = ctypes.cast(vtable, ctypes.POINTER(ctypes.c_void_p))[index]
+        return fn_type(fn_addr)
+
+    def _open(self) -> None:
+        cf, iokit = self._b._cf, self._b._iokit
+        try:
+            k_user_client = cf.CFUUIDGetConstantUUIDWithBytes(
+                None, 0x9D, 0xC7, 0xB7, 0x80, 0x9E, 0xC0, 0x11, 0xD4, 0xA5, 0x4F, 0x00, 0x0A, 0x27, 0x05, 0x28, 0x61
+            )
+            k_plugin_id = cf.CFUUIDGetConstantUUIDWithBytes(
+                None, 0xC2, 0x44, 0xE8, 0x58, 0x10, 0x9C, 0x11, 0xD4, 0x91, 0xD4, 0x00, 0x50, 0xE4, 0xC6, 0x42, 0x6F
+            )
+            k_dev_id = cf.CFUUIDGetConstantUUIDWithBytes(
+                None, 0x5C, 0x81, 0x87, 0xD0, 0x9E, 0xF3, 0x11, 0xD4, 0x8B, 0x45, 0x00, 0x0A, 0x27, 0x05, 0x28, 0x61
+            )
+            plugin = ctypes.c_void_p()
+            score = ctypes.c_int32(0)
+            kr = iokit.IOCreatePlugInInterfaceForService(
+                self._service, k_user_client, k_plugin_id, ctypes.byref(plugin), ctypes.byref(score)
+            )
+            if kr != 0 or not plugin:
+                raise OSError(f"IOCreatePlugInInterfaceForService failed: 0x{kr & 0xFFFFFFFF:08x}")
+
+            qi_fn = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, self._b._CFUUIDBytes, ctypes.POINTER(ctypes.c_void_p))
+            rel_fn = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
+            dev = ctypes.c_void_p()
+            res = self._vtable_fn(plugin, 1, qi_fn)(plugin, cf.CFUUIDGetUUIDBytes(k_dev_id), ctypes.byref(dev))
+            self._vtable_fn(plugin, 3, rel_fn)(plugin)
+            if res != 0 or not dev:
+                raise OSError(f"QueryInterface(IOUSBDeviceInterface) failed: 0x{res & 0xFFFFFFFF:08x}")
+
+            self._dev = dev
+            open_fn = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p)
+            kr = self._vtable_fn(dev, 8, open_fn)(dev)
+            if kr != 0:
+                raise OSError(f"USBDeviceOpen failed: 0x{kr & 0xFFFFFFFF:08x}")
+            self._opened = True
+        except Exception:
+            self.close()
+            raise
+
+    def _device_request(self, bm_request_type: int, b_request: int, buf: ctypes.Array[ctypes.c_uint8]) -> None:
+        req = self._b._IOUSBDevRequest(
+            bmRequestType=bm_request_type,
+            bRequest=b_request,
+            wValue=0x0300,
+            wIndex=0x0000,
+            wLength=len(buf),
+            pData=ctypes.cast(buf, ctypes.c_void_p),
+            wLenDone=0,
+        )
+        req_fn = ctypes.CFUNCTYPE(
+            ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(self._b._IOUSBDevRequest)
+        )
+        kr = self._vtable_fn(self._dev, 26, req_fn)(self._dev, ctypes.byref(req))  # type: ignore[arg-type]
+        if kr != 0:
+            raise OSError(f"USB DeviceRequest failed: 0x{kr & 0xFFFFFFFF:08x}")
+
+    def send_feature_report(self, data: bytes) -> int:
+        payload = data[1:] if len(data) == RAZER_HID_BUF_LEN and data[0] == REPORT_ID else data
+        if len(payload) != RAZER_REPORT_LEN:
+            raise ValueError(f"Expected 90-byte Razer report, got {len(payload)}")
+        buf = (ctypes.c_uint8 * RAZER_REPORT_LEN)(*payload)
+        self._device_request(0x21, 0x09, buf)
+        return len(data)
+
+    def get_feature_report(self, report_id: int, max_length: int) -> bytes:
+        buf = (ctypes.c_uint8 * RAZER_REPORT_LEN)()
+        self._device_request(0xA1, 0x01, buf)
+        return bytes([report_id & 0xFF]) + bytes(buf)
+
+    def close(self) -> None:
+        rel_fn = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
+        close_fn = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p)
+        if self._dev is not None:
+            if self._opened:
+                self._vtable_fn(self._dev, 9, close_fn)(self._dev)
+                self._opened = False
+            self._vtable_fn(self._dev, 3, rel_fn)(self._dev)
+            self._dev = None
+        if self._service:
+            self._b._iokit.IOObjectRelease(self._service)
+            self._service = 0
+
+
 class RazerDongleClient:
     """Razer 90-byte HID feature-report RPC transport."""
 
@@ -154,6 +404,7 @@ class RazerDongleClient:
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._backend = backend
+        self._explicit_backend = backend is not None
         self._sleep = sleep_fn
         self._handle: HidDeviceHandle | None = None
         self._current_pid: int | None = None
@@ -161,7 +412,13 @@ class RazerDongleClient:
     @property
     def backend(self) -> HidBackend:
         if self._backend is None:
-            self._backend = HidapiBackend()
+            try:
+                self._backend = HidapiBackend()
+            except RuntimeError:
+                if sys.platform == "darwin":
+                    self._backend = MacOSIOKitBackend()
+                else:
+                    raise
         return self._backend
 
     def close(self) -> None:
@@ -180,8 +437,26 @@ class RazerDongleClient:
 
     def open(self, vendor_id: int = RAZER_VID, product_id: int = DONGLE_NORMAL_PID) -> HidDeviceInfo:
         """Open the Razer HID interface that accepts 90-byte Feature Reports."""
+        try:
+            return self._open_with_backend(self.backend, vendor_id, product_id)
+        except ProtocolError:
+            if (
+                not self._explicit_backend
+                and sys.platform == "darwin"
+                and isinstance(self._backend, HidapiBackend)
+            ):
+                self._backend = MacOSIOKitBackend()
+                return self._open_with_backend(self._backend, vendor_id, product_id)
+            raise
+
+    def _open_with_backend(
+        self,
+        backend: HidBackend,
+        vendor_id: int,
+        product_id: int,
+    ) -> HidDeviceInfo:
         self.close()
-        candidates = self.backend.enumerate(vendor_id, product_id)
+        candidates = backend.enumerate(vendor_id, product_id)
         if not candidates:
             raise ProtocolError(
                 f"No HID device found for {vendor_id:04X}:{product_id:04X}. "
@@ -197,7 +472,7 @@ class RazerDongleClient:
         for info in candidates:
             handle: HidDeviceHandle | None = None
             try:
-                handle = self.backend.open_path(info.path)
+                handle = backend.open_path(info.path)
                 self._handle = handle
                 self._current_pid = product_id
                 # Probe this HID interface to verify it routes Razer feature reports
